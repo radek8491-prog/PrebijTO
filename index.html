@@ -33,19 +33,55 @@ function renderSafeMarkdown(target,raw){
 }
 for(const c of state.comments){const card=node('div','pb-comment'),head=node('div','pb-comment-head');head.append(node('strong','',clean(c.user?.login)||'GitHub'));const date=c.created_at?new Date(c.created_at).toLocaleDateString(lng):'';head.append(node('span','',date));const body=node('div','pb-comment-body');renderSafeMarkdown(body,clean(c.body));body.classList.add('is-short');card.append(head,body);const more=node('button','pb-more',({cs:['Zobrazit celou zprávu','Sbalit zprávu'],en:['Read more','Show less'],de:['Mehr anzeigen','Weniger anzeigen'],sk:['Zobraziť celú správu','Zbaliť správu'],fr:['Afficher plus','Afficher moins'],it:['Mostra altro','Mostra meno'],es:['Ver más','Ver menos'],pt:['Ver mais','Ver menos'],ru:['Показать ещё','Свернуть'],ja:['続きを読む','閉じる'],nl:['Meer lezen','Minder tonen']}[lng]||['Read more','Show less'])[0]);more.onclick=()=>{body.classList.toggle('is-short');more.textContent=({cs:['Zobrazit celou zprávu','Sbalit zprávu'],en:['Read more','Show less'],de:['Mehr anzeigen','Weniger anzeigen'],sk:['Zobraziť celú správu','Zbaliť správu'],fr:['Afficher plus','Afficher moins'],it:['Mostra altro','Mostra meno'],es:['Ver más','Ver menos'],pt:['Ver mais','Ver menos'],ru:['Показать ещё','Свернуть'],ja:['続きを読む','閉じる'],nl:['Meer lezen','Minder tonen']}[lng]||['Read more','Show less'])[body.classList.contains('is-short')?0:1]};card.append(more);requestAnimationFrame(()=>{more.hidden=body.scrollHeight<=body.clientHeight+3});const link=node('a','pb-translate',t[8]+' ↗');link.target='_blank';link.rel='noopener noreferrer';link.href='https://translate.google.com/?sl=auto&tl='+encodeURIComponent(lng)+'&text='+encodeURIComponent(clean(c.body).slice(0,4500))+'&op=translate';card.append(link);feed.append(card)}
 }
-async function get(url){const r=await fetch(url,{headers:{Accept:'application/vnd.github+json'}});if(!r.ok)throw Error(String(r.status));return r.json()}
-async function loadCount(){try{let count=0;for(let p=1;p<=5;p++){const releases=await get('https://api.github.com/repos/'+REPO+'/releases?per_page=100&page='+p);for(const rel of releases){for(const a of rel.assets||[])if(/\.apk$/i.test(a.name))count+=a.download_count||0}if(releases.length<100)break}state.count=count}catch(e){state.errorCount=true}render()}
-async function loadComments(){try{
-const issue=await get('https://api.github.com/repos/'+REPO+'/issues/1');
-state.issue=issue;el('pb-write').href=issue.html_url;
-const comments=[];
-if(issue.body&&issue.body.trim())comments.push({user:issue.user,created_at:issue.created_at,body:issue.body});
-for(let p=1;p<=3;p++){
-const part=await get('https://api.github.com/repos/'+REPO+'/issues/1/comments?per_page=100&page='+p);
-comments.push(...part);if(part.length<100)break;
+async function get(url){const r=await fetch(url,{headers:{Accept:'application/vnd.github+json'},cache:'no-store'});if(!r.ok)throw Error('GitHub API HTTP '+r.status);return r.json()}
+async function loadCount(){
+ state.errorCount=false;
+ try{
+  let count=0;
+  for(let p=1;p<=5;p++){
+   const releases=await get('https://api.github.com/repos/'+REPO+'/releases?per_page=100&page='+p);
+   for(const rel of releases)for(const a of rel.assets||[])if(/\.apk$/i.test(a.name))count+=Number(a.download_count)||0;
+   if(releases.length<100)break;
+  }
+  state.count=count;
+ }catch(err){
+  // GitHub's unauthenticated API may temporarily hit its rate limit.
+  // Try the independently cached Shields GitHub download total; never fabricate a number.
+  try{
+   const r=await fetch('https://img.shields.io/github/downloads/'+REPO+'/total.json',{cache:'no-store'});
+   if(!r.ok)throw Error('Shields HTTP '+r.status);
+   const badge=await r.json();
+   const raw=String(badge.value??badge.message??'').trim().replace(/,/g,'');
+   const match=raw.match(/^([0-9]+(?:\.[0-9]+)?)\s*([kKmM]?)$/);
+   if(!match)throw Error('Invalid badge value');
+   state.count=Math.round(Number(match[1])*({k:1000,K:1000,m:1000000,M:1000000}[match[2]]||1));
+  }catch(_){state.errorCount=true}
+ }
+ render();
 }
-state.comments=comments;state.errorComments=false;
-}catch(e){state.errorComments=true}render()}
+async function loadComments(){
+ state.errorComments=false;
+ try{
+  // Locate the public community issue rather than assuming issue #1 always exists.
+  const issues=await get('https://api.github.com/repos/'+REPO+'/issues?state=all&per_page=100');
+  const issue=issues.find(i=>!i.pull_request&&(/komunit|zpr[aá]v|community|veřejn/i.test(i.title)||i.number===1));
+  if(!issue)throw Error('Community issue not found');
+  state.issue=issue;
+  el('pb-write').href=issue.html_url;
+  const comments=[];
+  if(issue.body?.trim())comments.push({user:issue.user,created_at:issue.created_at,body:issue.body});
+  for(let p=1;p<=3;p++){
+   const part=await get('https://api.github.com/repos/'+REPO+'/issues/'+issue.number+'/comments?per_page=100&page='+p);
+   comments.push(...part);if(part.length<100)break;
+  }
+  state.comments=comments;
+ }catch(err){
+  state.errorComments=true;
+  // Keep the direct link usable even if GitHub temporarily refuses API requests.
+  el('pb-write').href='https://github.com/'+REPO+'/issues';
+ }
+ render();
+}
 
 render();el('language')?.addEventListener('change',render);loadCount();loadComments();
 })();</script></html>
