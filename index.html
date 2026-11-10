@@ -34,7 +34,24 @@ function renderSafeMarkdown(target,raw){
 for(const c of state.comments){const card=node('div','pb-comment'),head=node('div','pb-comment-head');head.append(node('strong','',clean(c.user?.login)||'GitHub'));const date=c.created_at?new Date(c.created_at).toLocaleDateString(lng):'';head.append(node('span','',date));const body=node('div','pb-comment-body');renderSafeMarkdown(body,clean(c.body));body.classList.add('is-short');card.append(head,body);const more=node('button','pb-more',({cs:['Zobrazit celou zprávu','Sbalit zprávu'],en:['Read more','Show less'],de:['Mehr anzeigen','Weniger anzeigen'],sk:['Zobraziť celú správu','Zbaliť správu'],fr:['Afficher plus','Afficher moins'],it:['Mostra altro','Mostra meno'],es:['Ver más','Ver menos'],pt:['Ver mais','Ver menos'],ru:['Показать ещё','Свернуть'],ja:['続きを読む','閉じる'],nl:['Meer lezen','Minder tonen']}[lng]||['Read more','Show less'])[0]);more.onclick=()=>{body.classList.toggle('is-short');more.textContent=({cs:['Zobrazit celou zprávu','Sbalit zprávu'],en:['Read more','Show less'],de:['Mehr anzeigen','Weniger anzeigen'],sk:['Zobraziť celú správu','Zbaliť správu'],fr:['Afficher plus','Afficher moins'],it:['Mostra altro','Mostra meno'],es:['Ver más','Ver menos'],pt:['Ver mais','Ver menos'],ru:['Показать ещё','Свернуть'],ja:['続きを読む','閉じる'],nl:['Meer lezen','Minder tonen']}[lng]||['Read more','Show less'])[body.classList.contains('is-short')?0:1]};card.append(more);requestAnimationFrame(()=>{more.hidden=body.scrollHeight<=body.clientHeight+3});const link=node('a','pb-translate',t[8]+' ↗');link.target='_blank';link.rel='noopener noreferrer';link.href='https://translate.google.com/?sl=auto&tl='+encodeURIComponent(lng)+'&text='+encodeURIComponent(clean(c.body).slice(0,4500))+'&op=translate';card.append(link);feed.append(card)}
 }
 async function get(url){const r=await fetch(url,{headers:{Accept:'application/vnd.github+json'}});if(!r.ok)throw Error(String(r.status));return r.json()}
-async function loadCount(){try{let count=0;for(let p=1;p<=5;p++){const releases=await get('https://api.github.com/repos/'+REPO+'/releases?per_page=100&page='+p);for(const rel of releases){for(const a of rel.assets||[])if(/\.apk$/i.test(a.name))count+=a.download_count||0}if(releases.length<100)break}state.count=count}catch(e){state.errorCount=true}render()}
+async function loadCount(){
+  const url='https://api.github.com/repos/'+REPO+'/releases?per_page=100';
+  const sources=[url,'https://api.github.com/repos/'+REPO+'/releases/latest'];
+  let count=null;
+  for(const source of sources){
+    try{
+      const response=await fetch(source,{headers:{Accept:'application/vnd.github+json'},cache:'no-store'});
+      if(!response.ok)continue;
+      const data=await response.json();
+      const releases=Array.isArray(data)?data:[data];
+      count=releases.reduce((sum,rel)=>sum+(rel.assets||[]).filter(a=>/\.apk$/i.test(a.name)).reduce((n,a)=>n+(Number(a.download_count)||0),0),0);
+      break;
+    }catch(e){}
+  }
+  if(count!==null){state.count=count;state.errorCount=false;try{localStorage.setItem('prebij-download-count',String(count))}catch(e){}}
+  else{let saved=null;try{saved=localStorage.getItem('prebij-download-count')}catch(e){};if(saved!==null&&/^\d+$/.test(saved)){state.count=Number(saved);state.errorCount=false}else{state.errorCount=true}}
+  render();
+}
 async function loadComments(){try{
 const issue=await get('https://api.github.com/repos/'+REPO+'/issues/1');
 state.issue=issue;el('pb-write').href=issue.html_url;
